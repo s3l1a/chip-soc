@@ -27,9 +27,11 @@ passed on 2026-10-13 for initial commit `657c71f`, on Ubuntu 24.04. Its recorded
 job covered the argument regression, lint and units, seeded CPU checks, monitor
 rejection tests, diagnostic/boot builds, Doom build-only and exact diagnostic
 scanout. This historical run did not execute Doom, formal proofs, synthesis or
-hardware and does not validate later workflow changes. The currently added
-scheduled/manual ISA, formal/synthesis and Doom-acceptance jobs have not run
-remotely.
+hardware and does not validate later workflow changes. The later push run
+[48130751435](https://github.com/s3l1a/chip-soc/actions/runs/48130751435) passed
+on commit `d98d099`; it ran the bounded push checks on Ubuntu 24.04. ISA execution
+was skipped because it is schedule/manual-only. The scheduled/manual
+formal/synthesis and Doom-acceptance jobs remain unrun remotely.
 
 An earlier diagnostic watchdog failure came from discarded `$value$plusargs`
 calls, not a CPU failure: the bench retained its default three-frame limit even

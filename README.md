@@ -10,8 +10,9 @@ used.
 - The December 2026 local audit passed RTL lint and units, seeded CPU and monitor
   checks, 95 applicable official ISA executions, scoped formal jobs, firmware and
   artifact checks, Yosys resource assessment, and generic Vivado OOC synthesis and
-  place/route. [STATUS.md](STATUS.md) separates those local results from historical
-  baseline evidence and configured-but-unrun GitHub jobs.
+  place/route. The bounded GitHub push workflow passed for commit `d98d099`;
+  scheduled/manual jobs remain unrun. [STATUS.md](STATUS.md) separates local,
+  remote and historical evidence.
 - Two recorded Verilator runs executed a deterministic six-frame Freedoom segment
   through the RTL CPU (game tics 2–7). All frames match the fixed capture baseline;
   an independent Unicorn run matches all 64,000 indexed pixels per frame. This is

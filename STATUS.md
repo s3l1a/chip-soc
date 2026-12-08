@@ -43,14 +43,15 @@ ignored local output, not a checked-in artifact bundle.
 | `python scripts/doctor.py` with the documented OSS CAD Suite / WinLibs path order and `XILINX_VIVADO` set | PASS: Icarus/VVP, Verilator, Yosys/Slang, host GCC, Make, and RV32 cross-GCC capability probes; Vivado 2021.1, SBY and Z3 version probes only. `build/evidence/completion-final-tool-preflight.json` |
 | `python scripts/verify_all.py lint unit cpu monitors firmware` | PASS: lint, 25 host tests, 5 runner regressions, native storage test, RTL units including cache-port, 9 seeded CPU cases, all 8 monitor rejection cases, and firmware build. `build/evidence/completion-final-verify-all.json` |
 | CI workflow parse and trigger/job assertions | PASS: YAML parsed; push/PR job is unconditional; formal/synthesis and Doom jobs are schedule/manual-only with the documented timeout. `build/evidence/completion-final-workflow-parse.json` |
+| GitHub push workflow on `d98d099` | PASS: [run 48130751435](https://github.com/s3l1a/chip-soc/actions/runs/48130751435); bounded push checks passed. Scheduled/manual jobs were skipped. |
 | One-frame Verilator diagnostic followed by `tools/verify_frame.py --diagnostic` | PASS: fresh capture and exact pixel check. `completion-final-diagnostic*.json` |
 | `python scripts/check_doom.py` | PASS: validates the saved two-run six-frame acceptance artifacts; does not execute Doom. `completion-final-doom-baseline.json` |
 | Frame/Doom-log checker self-tests and actual packed-WAD C parser | PASS. `completion-final-frame-selftest.json`, `completion-final-doom-parser-selftest.json`, `completion-final-wad-parser.json` |
 
 The preflight's `VERSION ONLY` results are not functional test passes. The
 Vivado result remains the separately recorded generic OOC run below, not a board
-implementation or board-timing result. GitHub Actions remains configured but
-unrun remotely.
+implementation or board-timing result. The GitHub push job passed for `d98d099`;
+the scheduled/manual ISA, formal/synthesis and Doom-acceptance jobs remain unrun.
 
 Vivado still reports 71 unconstrained inputs, 379 unconstrained outputs, 40
 BRAM async-control warnings, missing configuration-voltage properties and OOC
@@ -141,7 +142,7 @@ passed on 2026-10-13 for the initial commit `657c71f` on Ubuntu 24.04. Its
 successful job ran the then-configured lint, unit/CPU/monitor checks, diagnostic
 and boot builds, Doom build-only, and graphical diagnostic comparison. It did
 not run ISA, formal, synthesis or Doom acceptance jobs. This is historical CI
-evidence for the initial commit, not a run of the current uncommitted workflow.
+evidence for the initial commit, not the later local audit changes.
 
 ## Blocked at the 2026-10 baseline
 
