@@ -1,12 +1,14 @@
 # Bare-Metal Software
 
-This is diagnostic firmware plus a **six-frame simulation-validated DoomGeneric
-integration**. Two fresh RTL runs and an independent functional run rendered
+This is diagnostic firmware plus a DoomGeneric integration with a **historical
+six-frame RTL acceptance result**. Two recorded RTL runs and an independent
+functional run rendered
 Freedoom Phase 1 DEMO1 at game tics 2 through 7. This is not a complete demo or a
 working Boolean board implementation. The root license
 is MIT for original contributions; `THIRD_PARTY.md` documents the GPL engine
 and external libraries/data separately.
-The current-RTL two-run baseline is recorded in [Verification](verification.md).
+The baseline is recorded in [Verification](verification.md); it is not evidence
+of a fresh RTL execution in every checkout.
 
 ## Memory and Boot
 
@@ -78,7 +80,8 @@ bounded `_sbrk` backend. Neither allocator detects a runtime stack overflow.
 
 ## Reproducible GNU Build
 
-Dependencies: Python 3.9+, Git, GNU Make, a POSIX shell with `mkdir/rm`, and GNU
+The project's supported Python version is 3.12 or newer (the `make` recipe's
+Python helpers also work on 3.9+). Firmware builds require Git, GNU Make, a POSIX shell with `mkdir/rm`, and GNU
 RISC-V bare-metal GCC/binutils supporting `rv32im_zicsr_zifencei` and ILP32. For
 Doom, that same toolchain must include matching RV32 soft-float ILP32 **newlib**
 headers, `libc`, `libm`, `libgcc` and POSIX-compatible declarations (`unistd.h`,
@@ -214,15 +217,16 @@ bounds-checked reads/seeks, stat and UART stdin/stdout/stderr. Missing config
 files return `ENOENT`; writes, savegames, directories and screenshots fail
 read-only. No filesystem, audio, network, SD or dynamic loader is implemented.
 Other upstream/newlib OS dependencies may require additional syscalls on a
-different toolchain. The pinned GNU/newlib Doom build compiles and links with no
-unresolved symbols here. The current image reached six RTL scanout captures in
+different toolchain. The pinned GNU/newlib Doom build compiled and linked with no
+unresolved symbols in the recorded baseline. That firmware reached six RTL scanout captures in
 two fresh runs and six matching independent functional-model flips, with game
 tics advancing from 2 to 7. Complete gameplay, the full timedemo, interactive
 input coverage and hardware RAM/performance remain unproven.
-Upstream source produces compiler warnings (including format
-type, signedness, fallthrough and dangling-pointer diagnostics); the original
-checkout is preserved rather than silently patched or declared warning-free.
-The six-frame legal IWAD boot/render smoke test has passed in simulation; input
+Pinned upstream DoomGeneric sources produce compiler warnings, including format
+type, signedness, fallthrough and dangling-pointer diagnostics. The original
+checkout is preserved rather than silently patched or declared warning-free;
+see the audit note on the sentinel and fixed-width WAD names. The six-frame legal
+IWAD boot/render smoke test passed in the recorded simulation baseline; input
 coverage and on-target heap/stack profiling are still required for a board port.
 
 ## User-Supplied Assets

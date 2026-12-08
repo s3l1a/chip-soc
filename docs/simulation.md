@@ -43,8 +43,9 @@ for diagnostic firmware.
 
 ## Doom Segment
 
-Two fresh six-frame runs on the current RTL passed with identical captures and
-are recorded in `docs/doom-hashes.json`; the commands below reproduce them.
+The recorded six-frame RTL acceptance used the real CPU, with matching captures
+in `docs/doom-hashes.json`. The commands below reproduce the historical baseline;
+check [STATUS](../STATUS.md) for recent execution evidence.
 
 First follow `software.md` to fetch the pinned GPL source, build firmware and
 verify/package a legally obtained WAD. The tested Freedoom Phase 1 asset uses
@@ -89,6 +90,7 @@ Bytes count every external response beat times four, including write acknowledgm
 this is bus-beat-equivalent traffic accounting, not DRAM physical-wire efficiency.
 Video scanout never reads the external memory interface.
 
-Logs, frames and compiled simulators remain in ignored `build/soc/`.
+Logs and captures remain in ignored `build/soc/`; Verilator's generated C++ and
+executable are isolated in `build/soc/verilator/`.
 Use `python scripts/run.py report` or `scripts/check_doom.py` for hashes and
 measured performance. Exact baseline provenance is in `doom-hashes.json`.

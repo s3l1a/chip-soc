@@ -4,6 +4,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * 1'
 
 permissions:
   contents: read
@@ -11,7 +13,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       CROSS: riscv-none-elf-
     steps:
@@ -31,6 +33,8 @@ jobs:
         run: |
           python -m pip install -r tools/requirements.txt
           python -m pip check
+      - name: Record tool identity
+        run: python scripts/record_check.py --name tools -- python scripts/doctor.py
       - name: Pinned RISC-V GCC with newlib (Linux x64)
         shell: bash
         run: |
@@ -65,6 +69,9 @@ jobs:
           python software/test_artifacts.py
       - name: Verilator diagnostic graphical smoke and exact pixel comparison
         run: python scripts/verify_all.py soc --engine verilator
+      - name: Official ISA execution (weekly and manual)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python scripts/record_check.py --name isa -- python tools/isa_tests.py all
       - name: Verification artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -72,6 +79,9 @@ jobs:
           name: verification
           if-no-files-found: warn
           path: |
+            build/evidence/
+            external/isa/build/**/*.log
+            external/isa/**/*.json
             build/soc/verify_diagnostic_*.ppm
             build/soc/verify_diagnostic.log
             build/verification/**/*.trace
@@ -80,3 +90,95 @@ jobs:
             build/verification/**/*.bus
             build/verification/**/*.events
             build/verification/**/*.json
+  formal-synthesis:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tools/requirements.txt
+      - uses: YosysHQ/setup-oss-cad-suite@v4
+        with:
+          version: '2026-10-11'
+      - name: Tool identity
+        run: python scripts/record_check.py --name tools -- python scripts/doctor.py
+      - name: Divider prove and cover
+        run: python scripts/record_check.py --name divider --cwd formal -- sby --sequential -f divider.sby prove cover
+      - name: Arbiter prove and cover
+        if: always()
+        run: python scripts/record_check.py --name arbiter --cwd formal -- sby --sequential -f bus_arbiter.sby prove cover
+      - name: UART FIFO prove and cover
+        if: always()
+        run: python scripts/record_check.py --name fifo --cwd formal -- sby --sequential -f peripherals_fifo.sby prove cover
+      - name: XC7 storage budget synthesis
+        if: always()
+        run: python scripts/record_check.py --name synthesis -- python scripts/synth_yosys.py --rom-budget
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: formal-synthesis-${{ github.sha }}
+          path: |
+            build/evidence/
+            build/synth/
+            formal/*_prove/
+            formal/*_cover/
+  doom-acceptance:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CROSS: riscv-none-elf-
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Simulator and host compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y verilator build-essential unzip
+          verilator --version
+      - name: Python verification packages
+        run: python -m pip install -r tools/requirements.txt
+      - name: Pinned GCC 15.2 toolchain
+        run: |
+          archive=xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64.tar.gz
+          curl --fail --location --retry 3 "https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v15.2.0-1/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "aaaa8060c914851a3e5ee1ba82cc3d6f80972f90638a05c6e823a37557a33758  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xpack-riscv-none-elf-gcc-15.2.0-1/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xpack-riscv-none-elf-gcc-15.2.0-1/bin/riscv-none-elf-gcc" --version
+      - name: Pinned engine and reproducible firmware
+        run: |
+          python software/fetch_doomgeneric.py
+          python scripts/record_check.py --name firmware -- python scripts/build_firmware.py all doom test
+          python scripts/record_check.py --name artifacts -- python software/test_artifacts.py
+      - name: Verified Freedoom data
+        run: |
+          archive=freedoom-0.13.0.zip
+          curl --fail --location --retry 3 "https://github.com/freedoom/freedoom/releases/download/v0.13.0/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p external/assets
+          unzip -p "$RUNNER_TEMP/$archive" freedoom-0.13.0/freedoom1.wad > external/assets/freedoom1.wad
+          python tools/assets.py external/assets/freedoom1.wad firmware/build/wad.mem --backend flash --format mem --size 28795076 --sha256 7323bcc168c5a45ff10749b339960e98314740a734c30d4b9f3337001f9e703d
+          python tools/assets.py external/assets/freedoom1.wad firmware/build/wad.bin --backend flash --format bin --size 28795076 --sha256 7323bcc168c5a45ff10749b339960e98314740a734c30d4b9f3337001f9e703d
+      - name: Six-frame RTL acceptance, two runs
+        run: |
+          python scripts/record_check.py --name doom-a --timeout 3600 -- python scripts/run.py soc --firmware firmware/build/doom.mem --wad firmware/build/wad.mem --frames 6 --cycles 950000000 --prefix doom_final_a
+          python scripts/record_check.py --name doom-b --timeout 3600 -- python scripts/run.py soc --no-build --firmware firmware/build/doom.mem --wad firmware/build/wad.mem --frames 6 --cycles 950000000 --prefix doom_final_b
+          python scripts/record_check.py --name doom-check -- python scripts/check_doom.py
+          python scripts/record_check.py --name unicorn-compare --timeout 600 -- python tools/functional_soc.py --frames 6 --compare-rtl --rtl-prefix build/soc/doom_final_a
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: doom-acceptance-${{ github.sha }}
+          if-no-files-found: warn
+          path: |
+            build/evidence/
+            build/soc/doom_final_*.ppm
+            build/soc/doom_final_*.log
+            build/emulator/
+            docs/doom-hashes.json

@@ -3,6 +3,10 @@
 The SystemVerilog benches exercise `rtl/core/rv32im_cpu.sv` and
 `rtl/core/divider.sv` directly.
 
+Recorded test counts below are tied to their listed configurations. The
+2026-12-07 Icarus 14 rerun passed the unit and seeded CPU checks; see
+[STATUS.md](../STATUS.md) for the full latest matrix.
+
 ## Running
 
 Run from the repository root with Python 3 and Icarus Verilog 14 on `PATH`:
@@ -157,9 +161,10 @@ instructions exercise register-state persistence. Unicorn is an independent
 third-party emulator, not the official RISC-V Sail specification model, and
 can itself contain bugs.
 
-The pinned official riscv-tests and legacy riscv-arch-test subsets executed
-94 binaries successfully on the RTL. Their source pins, harness, signatures,
-exclusions and build-blocked JALR case are in [ISA Tests](isa-tests.md). These
+The pinned official riscv-tests and legacy riscv-arch-test subsets now have
+95 passing RTL binaries; one test is inapplicable. Their source pins, harness,
+signatures, exclusions and the legacy JALR build compatibility case are in
+[ISA Tests](isa-tests.md). These
 results are separate from arithmetic differential checking; current ACT4 and
 full privileged-architecture conformance have not been run.
 

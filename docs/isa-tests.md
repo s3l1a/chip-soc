@@ -4,6 +4,8 @@ These are executions of pinned, official upstream RISC-V assembly tests on
 the real `rv32im_cpu` RTL using Icarus Verilog 14, not reimplementations of the
 tests or architectural execution bypasses. Results apply to the recorded RTL
 snapshot; rerun the subsets after CPU changes.
+The recorded pass counts are historical; [STATUS.md](../STATUS.md) reports the
+latest execution attempt and whether tests actually ran.
 The original project root license remains MIT; external dependencies retain
 their own licenses and attribution.
 
@@ -69,6 +71,15 @@ The verified toolchain is user-local xPack **GNU GCC 15.2.0 / binutils 2.45**:
 ```text
 %APPDATA%/xPacks/@xpack-dev-tools/riscv-none-elf-gcc/15.2.0-1.1/.content/bin/riscv-none-elf-
 ```
+
+The legacy `arch-rv32-I-jalr-01` contains `LA(x0, 5b)`, which GNU as rejects
+because its `la` pseudo-op cannot target x0. The build driver now preprocesses
+that exact pinned source into the output directory and applies a narrowly scoped
+assembly compatibility adapter: the discarded `la x0,5b` (two words under the
+recorded no-relax settings) becomes two `addi x0,x0,0` NOPs. This preserves the
+instruction footprint and architectural state while leaving the upstream source,
+checkout, and expected signature unchanged. The manifest records source and
+generated-assembly digests, the adapter, and its preprocessing command.
 
 The driver uses that prefix if `riscv-none-elf-gcc` is not on PATH. Override
 with `--cross <prefix>`. Icarus is found on PATH or in the installed portable
@@ -154,13 +165,14 @@ Actual Icarus 14 execution with seed `427296003`, maximum delay 11:
 | --- | ---: | ---: | ---: | ---: | ---: |
 | riscv-tests rv32ui/p | 42 | 41 | 0 | 1 | 0 |
 | riscv-tests rv32um/p | 8 | 8 | 0 | 0 | 0 |
-| legacy riscv-arch-test RV32 I | 38 | 37 | 0 | 0 | 1 |
+| legacy riscv-arch-test RV32 I | 38 | 38 | 0 | 0 | 0 |
 | legacy riscv-arch-test RV32 M | 8 | 8 | 0 | 0 | 0 |
-| **Total** | **96** | **94** | **0** | **1** | **1** |
+| **Total** | **96** | **95** | **0** | **1** | **0** |
 
 All 49 applicable riscv-tests binaries return success through the original
-`p` environment. All 45 executed architecture binaries return completion
-and match every word of their independent official reference signatures.
+`p` environment. All 46 architecture binaries return completion and match every
+word of their independent official reference signatures, including the locally
+adapted build input for `jalr-01`.
 No CPU RTL bug was reproduced by these executed subsets.
 Python byte-compilation passes. pyslang 11 elaboration of the package, CPU,
 divider, and ISA bench reports zero diagnostics and zero errors.
@@ -168,6 +180,6 @@ divider, and ISA bench reports zero diagnostics and zero errors.
 ## Exclusions And Blockers
 
 - `rv32ui-p-ma_data` is declared inapplicable before execution: it requires successful unaligned loads/stores. This CPU correctly traps those accesses; neither the hardware nor the environment is modified to emulate them.
-- `arch-rv32-I-jalr-01` is applicable in principle but **build-blocked**, not passed or waived for CPU behavior. The legacy `TEST_JALR_OP` expands `LA(x0, 5b)` into `la x0,5b`, rejected by GNU assembler 2.45. The driver attempts the build, retains its command/error in `build.log`, and records the blocker separately. No test-source/header/reference patch is applied. The separate official `rv32ui-p-jalr` binary does pass on RTL.
+- `arch-rv32-I-jalr-01` now builds through the generated compatibility assembly described above and passes on RTL; all 36 signature words match the pinned official reference. The upstream test and signature are unchanged. The separate official `rv32ui-p-jalr` test also passes.
 - RV64, A, floating-point, compressed, vector, and other unsupported extension suites are not selected. Machine/supervisor/translation/PMP/privilege suites are not claimed; this CPU does not implement the complete configuration they require. The selected architecture I load/store tests are the aligned variants.
 - These are official-source subset results, not complete architectural certification, not current ACT4 results, and not a full trusted-model retirement differential. riscv-tests uses its own executed self-checks; the legacy architecture subset uses independent checked-in upstream signatures.

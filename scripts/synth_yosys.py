@@ -22,6 +22,12 @@ def main():
     rom.add_argument('--rom-budget', action='store_true',
                      help='Generate a dense 16 KiB ROM image for storage budgeting only')
     args = parser.parse_args()
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    # Invalidate evidence before dependency checks, which can fail too.
+    for name in ('manifest.json', 'resources.json', 'utilization.rpt', 'stat.json',
+                 'soc_top.json', 'soc_top.edif', 'elaborated.json', 'yosys.log'):
+        (out / name).unlink(missing_ok=True)
 
     portable = Path(os.environ.get('CHIP_TOOL_DIR', str(Path(os.environ.get('TEMP', '/tmp')) / 'chip-tools'))) / 'oss-cad-suite'
     executable = args.yosys or shutil.which('yosys')

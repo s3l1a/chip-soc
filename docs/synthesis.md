@@ -1,18 +1,25 @@
 # XC7 Resource Feasibility
 
+The 2026-10 resource results below are historical. On 2026-12-07, the generic
+`rtl/soc/soc_top.sv` was resynthesized with the pinned native OSS CAD Suite and
+the dense-ROM resource result was checked again. Vivado 2021.1 also synthesized
+and placed/routed the OOC design; it is not board timing closure. Current details
+and warnings are in [STATUS.md](../STATUS.md) and
+[the audit report](audit-2026-12.md).
+
 Yosys synthesis of the generic `rtl/soc/soc_top.sv` snapshot succeeded on
 2026-10-13, using the Slang SystemVerilog frontend. These fresh runs include the
 machine CSR and registered video-vblank fixes, reset-free synchronous ROM read,
 and cached read-only external asset window at `0x60000000..0x63ffffff`. The measured netlist is
 below XC7S50 resource capacities, including a dense 16 KiB ROM budgeting case.
 These are snapshot measurements; later RTL changes require a new assessment.
-**This is resource feasibility, not proof of package fit or timing closure.**
-Vivado is not available on PATH; no vendor synthesis, placement, routing,
-timing analysis, CDC signoff, or bitstream generation was performed.
+**This is resource feasibility, not proof of package fit or board timing closure.**
+The Vivado flow uses the exact device part but has no board wrapper or I/O delays.
+It generates no bitstream.
 
 ## Reproduce
 
-Run from the project root with Python 3.10 or newer:
+Run from the project root with the supported Python 3.12 or newer:
 
 ```powershell
 python scripts/synth_yosys.py --out build/synth/release_default

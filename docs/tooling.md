@@ -27,6 +27,8 @@ Example installation destinations for the commands below:
 These are suggested destinations, not a claim that the tools are already
 installed. The examples require an existing Git installation; Icarus is needed
 for the unit runner and must also be available on PATH or at its portable path.
+The runner prefers the complete Icarus 14 / OSS CAD Suite locations over the
+repository-local Icarus 12 bundle, which is incomplete and should not be used.
 
 These temporary-directory tools can be deleted by Windows cleanup. Use a
 user-owned, space-free persistent directory instead when reproducing the setup
@@ -70,7 +72,8 @@ $base = Join-Path $env:TEMP 'chip-tools'
 $cad = Join-Path $base 'oss-cad-suite'
 $gcc = Join-Path $base 'winlibs-gcc15\mingw64\bin'
 $gitTools = 'C:\Program Files\Git\usr\bin'
-$env:PATH = "$gcc;$cad\bin;$cad\lib;$gitTools;" + $env:PATH
+$env:PATH = "$cad\bin;$cad\lib;$gcc;$gitTools;" + $env:PATH
+$env:CHIP_TOOL_DIR = $base
 $env:VERILATOR_ROOT = ($cad + '\share\verilator').Replace('\', '/')
 $env:MAKE = 'mingw32-make'
 $verilator = Join-Path $cad 'bin\verilator_bin.exe'
@@ -94,8 +97,9 @@ that wrapper from running. Setting `VERILATOR_ROOT` lets the native executable
 find its runtime headers and generated makefile support. No Perl installation is
 needed for the tested binary/timing/assertion flow.
 
-Keep WinLibs before OSS CAD Suite and Git in PATH so the matching GNU compiler,
-binutils, and runtime DLLs are selected. Git supplies `sh`, `uname`, `cat`,
+Keep OSS CAD Suite before WinLibs in PATH so Icarus loads its matching runtime
+DLLs (including zlib); the compiler remains discoverable from the later WinLibs
+directory. Git supplies `sh`, `uname`, `cat`,
 `xargs`, and other POSIX utilities used by Verilator's generated Make rules.
 `python3` comes from the suite's `lib` directory.
 
@@ -120,6 +124,34 @@ Expected output includes `PASS tb_plusargs`. The packaged Verilator runtime can
 emit nonfatal `STDOUT_FILENO`/`STDERR_FILENO` redefinition warnings. A passing
 toolchain smoke is not a SoC result; use `python scripts/run.py soc` with built
 diagnostic firmware for the integration test described in [simulation.md](simulation.md).
+
+## Preflight
+
+From the repository root, `python scripts/doctor.py` reports discovered
+executables, package versions, and configured environment variables. It also
+compiles and runs short temporary probes for Icarus/VVP, Verilator with the
+native C++ toolchain, host GCC, Make, the Yosys Slang plugin, and the selected
+RISC-V GCC target. It does not run project tests or formal jobs. `PASS` means
+that the listed capability probe completed; `VERSION ONLY` means only a version
+command ran; `BROKEN` means a discovered executable failed its probe; and
+`NOT FOUND` means no executable was found on PATH or in the documented portable
+locations or a configured Vivado installation. A version-only result is not a
+functional pass. The top-level `readiness` field covers the four listed
+simulation, firmware-compile and Yosys-assessment capabilities; it is not a
+project-test or formal-verification result.
+
+SymbiYosys and Z3 receive version-only probes; the formal prove/cover commands
+remain the functional check. Vivado is also version-probed only. If its `bin`
+directory is not on PATH, set `XILINX_VIVADO` to its installation root or
+`VIVADO` to `vivado.bat` before running the preflight. The generic Vivado
+commands are in [synthesis.md](synthesis.md); they still do not implement a board.
+`XILINX_VIVADO` enables discovery but does not alter PATH, so add its `bin`
+directory to the current shell before using the documented `vivado` command:
+
+```powershell
+$env:XILINX_VIVADO = 'C:\Xilinx\Vivado\2021.1' # replace with the installed version/path
+$env:PATH = "$env:XILINX_VIVADO\bin;" + $env:PATH
+```
 
 ## Rejected Compiler
 

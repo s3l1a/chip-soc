@@ -1,5 +1,9 @@
 # Video and Peripheral Interfaces
 
+The simulation counts below are recorded baseline results. This audit also ran
+the alternate clock ratio/phase and production UART configuration; see
+[STATUS.md](../STATUS.md).
+
 ## Files and Integration
 
 | File | Module / purpose |

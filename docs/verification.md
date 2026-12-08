@@ -2,6 +2,15 @@
 
 ## Status And Scope
 
+For fresh execution results, see [STATUS.md](../STATUS.md). The detailed runs
+below preserve the previously recorded baseline and remain tied to their listed
+toolchains/configurations; they are not claims about every checkout.
+
+On 2026-12-07, the six-frame RTL pair, exact frame checks, and independent
+Unicorn pixel comparison were rerun with the recovered local simulator tools.
+Vivado 2021.1 synthesis and generic OOC place/route also ran; board constraints
+remain incomplete. See STATUS and the dated audit for logs, hashes and warnings.
+
 Two fresh Verilator RTL Doom runs were recorded, each with
 six consecutive game frames and a successful `tb_soc` summary. The saved
 logs and all twelve raw captures have now been independently checked with
@@ -13,11 +22,14 @@ matches the saved Unicorn 2.1.4 functional run byte-for-byte.
 This verifies a **six-frame RTL game segment**, not completion of the 7,117-tic
 Freedoom DEMO1, interactive input coverage, audio, or a physical board run.
 
-GitHub [Verification run 38321155415](https://github.com/s3l1a/chip-soc/actions/runs/38321155415)
-passed on Ubuntu 24.04 with Verilator 5.020, covering the
-argument regression, lint and units, seeded CPU checks, diagnostic/boot builds,
-Doom build-only and exact diagnostic scanout. The workflow does not run the full
-Doom program, formal proofs, synthesis or hardware.
+GitHub [Verification run 38425351836](https://github.com/s3l1a/chip-soc/actions/runs/38425351836)
+passed on 2026-10-13 for initial commit `657c71f`, on Ubuntu 24.04. Its recorded
+job covered the argument regression, lint and units, seeded CPU checks, monitor
+rejection tests, diagnostic/boot builds, Doom build-only and exact diagnostic
+scanout. This historical run did not execute Doom, formal proofs, synthesis or
+hardware and does not validate later workflow changes. The currently added
+scheduled/manual ISA, formal/synthesis and Doom-acceptance jobs have not run
+remotely.
 
 An earlier diagnostic watchdog failure came from discarded `$value$plusargs`
 calls, not a CPU failure: the bench retained its default three-frame limit even
@@ -123,6 +135,13 @@ for the separate proof flow and its recorded results.
 
 ## CI Coverage
 
+`scripts/run.py unit` now also compiles and runs `software/test_storage.c`
+against the real parser with a native compiler and `-Werror`, runs runner
+regressions, and includes the alternate video configuration (10/17 ns half
+periods, 7 ns phase) and production UART parameters (50 MHz / 115200 baud).
+The original video configuration is 10/19 ns half periods with 3 ns phase.
+These additions are configured in CI; see STATUS for which ran locally.
+
 The workflow runs frame and Doom-log self-tests, lint, RTL units/software host
 tests, the seeded CPU extension,
 monitor rejection tests, and `make -C firmware all` (diagnostic and boot artifacts).
@@ -130,9 +149,14 @@ It then uses `software/fetch_doomgeneric.py` to fetch only the clean GPL source
 commit pinned in `software/doomgeneric.lock`, builds Doom with newlib, and runs
 `software/test_artifacts.py` against all three firmware outputs. The graphical
 smoke is diagnostic firmware on Verilator, followed by exact pixel verification.
-CI retains diagnostic captures/logs and extended CPU traces/vectors/coverage
-even after failure. Linked firmware is not uploaded. CI does **not** download
-Freedoom or commercial assets, run Doom, prove formal properties, or run synthesis.
+The scheduled/manual ISA job executes the official tests. The scheduled/manual
+formal job runs divider, arbiter and UART FIFO prove/cover pairs and XC7 mapping
+with the OSS CAD Suite. A separate scheduled/manual Doom job verifies and
+downloads the redistributable Freedoom archive, builds with GCC 15.2.0, runs the
+six-frame RTL acceptance twice, checks the fixed capture manifest and compares
+the indexed pixels against Unicorn. These jobs are configured but have not yet
+run on GitHub Actions. Each uploads command logs, source hashes, tool identity,
+captures and results. The push/PR job does not download WAD files or execute Doom.
 
 ## Frame Checks
 

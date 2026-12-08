@@ -154,7 +154,7 @@ replacement for the system memory-map fault decoder.
 
 ## Standalone Tests
 
-Run from `F:\chip` with Icarus Verilog:
+Run from the repository root with Icarus Verilog:
 
 ```text
 iverilog -g2012 -s tb_cache -o tb_cache.vvp rtl/cache/direct_mapped_cache.sv rtl/memory/sim_ram.sv sim/unit/tb_cache.sv

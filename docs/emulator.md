@@ -1,5 +1,8 @@
 # Functional Doom Emulator
 
+The strict six-frame comparison described below is historical. A fresh Unicorn
+run and byte comparison were repeated for this audit; see [STATUS.md](../STATUS.md).
+
 `tools/functional_soc.py` runs the existing RV32 Doom firmware using the native
 **Unicorn 2.1.4** CPU, independently of RTL and Verilator. It does not execute
 Doom as a host-native engine, substitute frame images, patch firmware, or
@@ -39,7 +42,7 @@ not a directory named `freedoom-0.13.0`; provenance is recorded alongside it in
 to the external WAD. Nothing is downloaded or rebuilt by the runner.
 
 CLI overrides: `--elf`, `--assets`, `--wad`, `--output`, `--frames` (default 3,
-range 1 to 100), `--reference` (default `docs/doom-hashes.json`),
+range 1 to 8000), `--reference` (default `docs/doom-hashes.json`),
 `--max-instructions` (default 500,000,000 approximate instructions), and
 `--timeout` (default 120 host seconds). `--compare-rtl` requires an applicable
 reference and exact hashes in addition to functional execution success.
@@ -48,6 +51,19 @@ reference and exact hashes in addition to functional execution success.
 Warnings, UART output, and blocker messages go to stdout.
 ELFs advertising compressed instructions are rejected because the timer's block
 instruction estimate assumes four-byte instructions.
+
+Add `--profile-memory` to collect stack and heap high-water data in the result.
+The stack profiler samples architectural SP at block entries and at every
+executed instruction whose destination is x2, decoding the resulting SP value;
+this captures brief frames that flip-time or basic-block-only sampling can miss.
+`stack_profile_complete` is false if an encountered x2 write cannot be decoded,
+and `stack_bounds_violation` flags an observed pointer outside the linker stack
+reservation. The byte estimate is `__stack_top - minimum_observed_sp`; it measures
+SP depth, not stack bytes initialized or overwritten. The heap profiler watches
+successful newlib `_sbrk` returns and records the maximum break relative to
+`__heap_start`. This is allocator arena high-water (including retained/freed
+space and allocator metadata), not currently live allocations. Profiling adds
+execution overhead and does not change guest execution or memory layout.
 
 ## Hardware Model
 
@@ -90,6 +106,8 @@ The runner stops on the requested flip count and writes under ignored
 - `result.json`: observed and applicable expected FNV-1a hashes, guest `gametic`,
   distinct pixel-value counts, pages, approximate counts, timer ticks, input
   SHA-256s, host elapsed time, final PC, reference status, and success/failure.
+  With `--profile-memory`, it also includes `memory_profile` with stack bounds,
+  measured SP depth, profile completeness, heap break/peak, and `_sbrk` call count.
 
 FNV-1a starts at 2166136261 and applies `(hash XOR pixel) * 16777619` modulo
 2^32 to the actual framebuffer bytes. `gametic` is resolved from the loaded ELF32

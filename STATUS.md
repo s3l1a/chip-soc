@@ -1,14 +1,84 @@
 # Project Status
 
-Last recorded: 2026-10-13. **Simulation-proven is not hardware-proven.**
+## Local Revalidation: 2026-12-07 to 2026-12-08
 
-## Current Result
+Starting revision: `657c71f4344846fa6cc35fb2793b2e222f7d2dbc`, clean before the
+audit. Audit commands ran at several points as local changes accumulated; each
+manifest records the source hashes, tool environment, command, duration, exit
+code and log digest for that run. The table summarizes the latest recorded
+evidence by area, not one simultaneous checkout identity. The completion checks
+below identify the final local-worktree regression run. See
+[the audit report](docs/audit-2026-12.md) for individual manifests and prior attempts.
+
+| Check | Result |
+| --- | --- |
+| RTL lint | PASS: 10 files, zero errors, one empty-output warning |
+| Host tools / frame checker / Doom log checker | PASS: 25 / 7 / 4 tests |
+| Runner regressions / native storage parser | PASS: 5 regressions; C parser with WinLibs GCC 15.2, `-Werror`, and actual WAD |
+| RTL units, seeded CPU, protocol monitors | PASS using OSS CAD Suite Icarus 14.0; CPU traces include directed trap/CSR cases; divider, cache, cache-port wrapper, bus, peripherals, video and all 8 monitor rejection cases |
+| Local Icarus runtime recovery | PASS: suite DLL path precedence fixed `vvp` access violations; fresh `python scripts/run.py unit` passed |
+| Alternate verification matrix | PASS: video 10/17 ns half-clocks, 7 ns phase; UART 50 MHz / 115200 baud (`BIT_CLKS=434`) |
+| Official ISA tests | PASS: 95 binaries; 1 inapplicable, none build-blocked (legacy JALR uses generated two-NOP x0 compatibility input; all signature words match) |
+| Stack/heap profiling | PASS: six-frame Unicorn run; SP sampled at each executed x2 write and `_sbrk` break tracked. Estimated stack depth 2,208 bytes; heap peak 4,549,072 bytes. Evidence: `build/emulator/audit-memory-profile-final/result.json`; functional-emulator scope. |
+| Diagnostic RTL simulation | PASS: exact 640x480 pixel comparison |
+| Clean and incremental firmware | PASS with xPack GCC 15.2.0-1; artifact and saved baseline consistency checks pass |
+| Formal | PASS: divider, arbiter and UART FIFO prove/cover tasks, six jobs total |
+| Yosys XC7 synthesis | PASS: `xc7s50csga324-1` capacity mapping; resource assessment only |
+| Vivado synthesis and OOC place/route | PASS on Vivado 2021.1; clocks meet stated constraints after five first-stage CDC exceptions; WNS +0.531 ns |
+| RTL Doom | PASS: two fresh six-frame runs; checker confirms baseline hashes and metrics |
+| Unicorn vs fresh RTL captures | PASS: all 64,000 indexed bytes match for each of 6 frames |
+| Extended workload | PASS: Unicorn 100 flips, advancing tics 2–101; functional only, no 100-frame golden sequence or RTL timing claim |
+| Hardware / board timing / bitstream | NOT RUN: no selected memory, board wrapper, pins or I/O timing constraints |
+| Scheduled/manual GitHub jobs | Configured but NOT RUN remotely |
+
+## Final Completion Checks: 2026-12-08
+
+These commands ran against the final tool and test source state. Their manifests
+record the exact source hashes and logs. Status and audit prose records those
+results; no executable source changed afterward. The evidence directory is
+ignored local output, not a checked-in artifact bundle.
+
+| Command | Observed result |
+| --- | --- |
+| `python scripts/doctor.py` with the documented OSS CAD Suite / WinLibs path order and `XILINX_VIVADO` set | PASS: Icarus/VVP, Verilator, Yosys/Slang, host GCC, Make, and RV32 cross-GCC capability probes; Vivado 2021.1, SBY and Z3 version probes only. `build/evidence/completion-final-tool-preflight.json` |
+| `python scripts/verify_all.py lint unit cpu monitors firmware` | PASS: lint, 25 host tests, 5 runner regressions, native storage test, RTL units including cache-port, 9 seeded CPU cases, all 8 monitor rejection cases, and firmware build. `build/evidence/completion-final-verify-all.json` |
+| CI workflow parse and trigger/job assertions | PASS: YAML parsed; push/PR job is unconditional; formal/synthesis and Doom jobs are schedule/manual-only with the documented timeout. `build/evidence/completion-final-workflow-parse.json` |
+| One-frame Verilator diagnostic followed by `tools/verify_frame.py --diagnostic` | PASS: fresh capture and exact pixel check. `completion-final-diagnostic*.json` |
+| `python scripts/check_doom.py` | PASS: validates the saved two-run six-frame acceptance artifacts; does not execute Doom. `completion-final-doom-baseline.json` |
+| Frame/Doom-log checker self-tests and actual packed-WAD C parser | PASS. `completion-final-frame-selftest.json`, `completion-final-doom-parser-selftest.json`, `completion-final-wad-parser.json` |
+
+The preflight's `VERSION ONLY` results are not functional test passes. The
+Vivado result remains the separately recorded generic OOC run below, not a board
+implementation or board-timing result. GitHub Actions remains configured but
+unrun remotely.
+
+Vivado still reports 71 unconstrained inputs, 379 unconstrained outputs, 40
+BRAM async-control warnings, missing configuration-voltage properties and OOC
+unused-port routing warnings. The result is not board timing closure. Raw logs and
+manifests are in `build/evidence/`; reports/checkpoints are in `build/vivado/`.
+The cache warning source-level reset/write-enable trace is documented in the audit
+report; it does not establish mapped-RAM reset safety. No DRC waiver or cache RTL
+reset change was made. The audit archive is `build/audit-evidence.zip`.
+
+Fresh cache-port wrapper checks now cover cached hits and write-through update,
+cache/bypass regions and address boundaries, refill error/retry, FENCE.I
+invalidation, and reset cancelling an accepted refill. Simulation coverage is not
+formal proof. The 100-flip Unicorn run is not an RTL timedemo completion.
+
+## Historical baseline
+
+The remaining sections preserve the results recorded on 2026-10-13 and shipped
+in `657c71f`. They are not new executions from this audit. Where the original
+record does not identify a measurement commit, its inclusion in that baseline
+is the available source identity, not proof of the exact measured checkout.
+
+### Recorded RTL Result
 
 The original SystemVerilog CPU and complete SoC execute DoomGeneric with legal
 Freedoom data in Verilator. Two fresh six-frame runs advanced game tics 2-7,
 matched all captures, and passed CPU, bus, cache-protocol and framebuffer-bound
 assertions. Independent Unicorn execution matched all 64,000 indexed bytes of
-every frame. This proves a short deterministic segment, not full demo completion.
+every frame. This checks a short deterministic segment, not full demo completion.
 
 Original code is MIT. No commercial WAD or generated build artifact is
 committed.
@@ -66,16 +136,18 @@ Yosys XC7 mapping passed with the dense 16 KiB ROM budget: 11,549 logic LUTs plu
 80 nominal LUTRAM LUTs, 2,673 FF, 46 BRAM36 equivalents, 5 DSP and 2 BUFG.
 This fits XC7S50 resource counts but does not establish routed timing or pin fit.
 
-GitHub [Verification run 38320691358](https://github.com/s3l1a/chip-soc/actions/runs/38320691358)
-passed on Ubuntu 24.04 with Verilator 5.020. It includes the argument-parsing
-regression, RTL lint and units, independent arithmetic checks, diagnostic and
-boot builds, Doom build-only, and exact graphical diagnostic comparison.
-The earlier watchdog failure was testbench argument handling, not a CPU failure.
+GitHub [Verification run 38425351836](https://github.com/s3l1a/chip-soc/actions/runs/38425351836)
+passed on 2026-10-13 for the initial commit `657c71f` on Ubuntu 24.04. Its
+successful job ran the then-configured lint, unit/CPU/monitor checks, diagnostic
+and boot builds, Doom build-only, and graphical diagnostic comparison. It did
+not run ISA, formal, synthesis or Doom acceptance jobs. This is historical CI
+evidence for the initial commit, not a run of the current uncommitted workflow.
 
-## Blocked
+## Blocked at the 2026-10 baseline
 
-- Vivado is unavailable: vendor synthesis, placement/routing, WNS, unconstrained
-  path signoff, DRC, methodology, clock-interaction and CDC reports are unexecuted.
+- Vivado was unavailable at that baseline, so vendor synthesis, placement/routing,
+  WNS, unconstrained-path signoff, DRC, methodology, clock-interaction and CDC
+  reports had not run then.
   Reproduce locally with `scripts/vivado.tcl`; no bitstream is generated.
 - No external RAM module or pinout is selected. The Boolean Board's BRAM is not
   sufficient for Doom runtime memory; QSPI is not writable working RAM.
@@ -85,12 +157,12 @@ The earlier watchdog failure was testbench argument handling, not a CPU failure.
 - Hardware RAM initialization, QSPI/UART loading, HDMI/TMDS serialization and
   complete board electrical constraints are not implemented or tested.
 - No physical board has been supplied or programmed.
-- The legacy architecture `jalr-01` source fails to assemble with binutils 2.45.
-  Sources were not patched. Other directed and official JALR tests pass.
 
 ## Planned
 
-- Complete 7,117-tic timedemo, extended gameplay and heap/stack profiling.
+- Complete 7,117-tic timedemo and prolonged RTL gameplay; the measured RTL rate
+  still implies roughly 90 hours for a full run. Functional Unicorn stack/heap
+  profiling is recorded, but does not measure RTL runtime memory use.
 - Broader trusted-model differential checking beyond arithmetic and the official
   I/M reference signatures; current ACT4 and full privileged conformance.
 - Formal cache/refill and video CDC properties, plus FIFO payload ordering and

@@ -145,18 +145,45 @@ def build(args):
             cases = sorted(set(re.findall(r"#ifdef\s+(TEST_CASE_\d+)", source.read_text(encoding="utf-8"))))
             options = ["-DXLEN=32", "-DFLEN=0", "-I", ROOT / "sim/isa", "-I", DEPS / "riscv-arch-test/riscv-test-suite/env",
                        "-T", ROOT / "sim/isa/arch.ld"] + [f"-D{case}" for case in cases if case != "TEST_CASE_1"]
-        command = common + options + ["-Wl,-Map," + str(folder / "test.map"), source, "-o", elf]
+        build_source = source
+        build_output = ""
+        if test["name"] == "arch-rv32-I-jalr-01":
+            # GNU as rejects the legacy LA(x0, label) pseudo-op. The destination
+            # is x0, so its value is discarded. Expand the test as written, then
+            # replace only that dead pseudo-op with two architectural NOPs. LA
+            # expands to AUIPC+ADDI here; retaining two words preserves layout.
+            compat_source = folder / "jalr-01.compat.s"
+            preprocess_options = ["-DXLEN=32", "-DFLEN=0", "-I", ROOT / "sim/isa",
+                                  "-I", DEPS / "riscv-arch-test/riscv-test-suite/env"]
+            preprocess_options += [f"-D{case}" for case in cases if case != "TEST_CASE_1"]
+            preprocess_command = [cross + "gcc", *common[1:5], "-E", "-P", "-x",
+                                  "assembler-with-cpp", *preprocess_options, source,
+                                  "-o", compat_source]
+            build_output = run(preprocess_command)
+            expanded = compat_source.read_text(encoding="utf-8")
+            expanded, replacements = re.subn(
+                r"\bla[ \t]+x0[ \t]*,[ \t]*5b\b",
+                "addi x0,x0,0; addi x0,x0,0", expanded)
+            if replacements != 1:
+                raise RuntimeError(f"expected exactly one dead `la x0,5b`, found {replacements}")
+            compat_source.write_text(expanded, encoding="utf-8")
+            test["build_adapter"] = {
+                "kind": "dead-la-x0-compat-v1",
+                "description": "replace discarded la x0,5b (AUIPC+ADDI) with two NOPs; preserve two-word layout",
+                "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "generated_source": str(compat_source),
+                "generated_sha256": hashlib.sha256(expanded.encode("utf-8")).hexdigest(),
+                "preprocess_command": [str(c) for c in preprocess_command],
+                "replacements": replacements,
+            }
+            build_source = compat_source
+        command = common + options + ["-Wl,-Map," + str(folder / "test.map"), build_source, "-o", elf]
         try:
-            output = run(command)
+            build_output += run(command)
         except RuntimeError as error:
-            (folder / "build.log").write_text(str(error) + "\n", encoding="utf-8")
-            if test["name"] == "arch-rv32-I-jalr-01" and "la x0,5b" in str(error):
-                skipped.append({"name": test["name"], "status": "BUILD_BLOCKED", "command": [str(c) for c in command],
-                                "reason": "legacy TEST_JALR_OP expands LA(x0, 5b); GNU binutils 2.45 rejects la x0,5b"})
-                print(f"BUILD_BLOCKED {test['name']}; see {folder / 'build.log'}")
-                continue
+            (folder / "build.log").write_text(build_output + str(error) + "\n", encoding="utf-8")
             raise
-        (folder / "build.log").write_text(output, encoding="utf-8")
+        (folder / "build.log").write_text(build_output, encoding="utf-8")
         data = elf.read_bytes()
         image = elf_image(data, BASE, RAM_BYTES)
         if struct.unpack_from("<I", data, 36)[0] & 7:

@@ -5,7 +5,6 @@ Default: lint, unit, cpu, monitors, firmware, soc. Never fetch assets or run Doo
 import argparse
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
@@ -75,12 +74,10 @@ def main():
         elif task == "monitors":
             monitors()
         elif task == "firmware":
-            cross = args.cross or next((prefix for prefix in ("riscv-none-elf-", "riscv32-unknown-elf-")
-                                       if shutil.which(prefix + "gcc")), None)
-            if not cross:
-                parser.error("firmware needs a newlib toolchain; set CROSS or --cross (see docs/verification.md)")
-            run.command([run.find(args.make), "-C", "firmware", "all", f"CROSS={cross}",
-                          f"PYTHON={Path(sys.executable).as_posix()}"])
+            environment = os.environ.copy()
+            environment['MAKE'] = args.make
+            run.command([sys.executable, 'scripts/build_firmware.py', 'all',
+                         *(['--cross', args.cross] if args.cross else [])], env=environment)
         elif task == "soc":
             # Remove only this runner's prior capture, so a missing new frame cannot pass.
             frame = ROOT / "build/soc/verify_diagnostic_1.ppm"

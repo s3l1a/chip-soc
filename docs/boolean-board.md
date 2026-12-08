@@ -48,10 +48,11 @@ It never calls `write_bitstream` and never applies the provisional Boolean pins.
 
 `boards/generic/timing.xdc` describes independent externally supplied clocks:
 20.000 ns CPU and 39.721946 ns pixel. These are provisional timing targets, not
-proof that board clocks exist. No blanket asynchronous clock-group or false-path
-exception hides cross-domain paths. Audit synchronizer attributes, bundled-data
-palette/flip paths and reset CDC before adding narrow exceptions. CDC reports
-are structural evidence, not proof of protocol safety.
+proof that board clocks exist. It false-paths only the five first-stage D pins
+of the video CDC synchronizers marked `ASYNC_REG`; the corresponding first-to-
+second-stage paths remain timed. The bundled page/flip protocol remains in CDC
+analysis. The Tcl checks that each target pin resolves. These exceptions do not
+establish CDC protocol safety or metastability MTBF.
 
 The board has approximately 337.5 KiB BRAM and 16 MiB QSPI flash, but no external
 writable DDR, SDRAM, SRAM or PSRAM. Select an 8-16 MiB RAM expansion (or another
@@ -65,5 +66,22 @@ requested), DRC, methodology, clocks, clock interaction and detailed CDC.
 Unconstrained external paths are deliberately visible. Inspect every warning,
 unconstrained path, setup/hold failure, CDC finding and RAM inference. Generic
 OOC timing is not board timing closure; external I/O delays and pin/electrical
-constraints cannot be invented. No Vivado run or utilization/timing number is
-claimed unless the actual tool reports have been produced and reviewed.
+constraints cannot be invented.
+
+### Recorded run: 2026-12-07
+
+Vivado 2021.1 synthesis and OOC place-and-route completed for
+`xc7s50csga324-1`. Routed utilization was 4,807 LUTs, 2,927 registers, 43 BRAM
+tiles and 4 DSPs. The timing report shows WNS `+0.531 ns`, TNS `0`, and no
+failing endpoints for the two specified clock domains after the five
+first-stage CDC exceptions. It also reports 71 input ports and 379 output ports
+without I/O delay constraints, so this is not board timing closure.
+
+CDC analysis still reports all five synchronizers. The DRC reports 20 RAMB36
+and 20 RAMB18 asynchronous-control warnings, missing `CFGBVS`/`CONFIG_VOLTAGE`,
+DSP input-pipelining advisories and 245 OOC nets without routable loads. The RAM
+warnings and reset behavior require review against a selected memory and board
+reset implementation. Configuration voltage and I/O delays require board
+electrical decisions. The OOC flow creates checkpoints and reports only; it does
+not write a bitstream. Artifacts are under ignored `build/vivado/`, with command
+logs and tool identity in `build/evidence/`.

@@ -61,6 +61,44 @@ def elf_metadata(elf, image):
     return gametic, hashlib.sha256(image[:binary_end]).hexdigest()
 
 
+def elf_symbols(elf):
+    shoff = struct.unpack_from("<I", elf, 32)[0]
+    shsize, shnum = struct.unpack_from("<HH", elf, 46)
+    symbols = {}
+    for index in range(shnum):
+        section = struct.unpack_from("<10I", elf, shoff + index * shsize)
+        if section[1] != 2 or section[9] != 16 or section[5] % 16:
+            continue
+        strings = struct.unpack_from("<10I", elf, shoff + section[6] * shsize)
+        names = elf[strings[4]:strings[4] + strings[5]]
+        for offset in range(section[4], section[4] + section[5], 16):
+            name, value, _, _, _, section_index = struct.unpack_from("<IIIBBH", elf, offset)
+            if name >= len(names):
+                continue
+            end = names.find(b"\0", name)
+            if end >= 0 and section_index:
+                symbols[names[name:end].decode("ascii", errors="replace")] = value
+    return symbols
+
+
+def stack_pointer_write_sites(elf):
+    """Return executable RV32 instruction addresses with rd=x2."""
+    phoff = struct.unpack_from("<I", elf, 28)[0]
+    phsize, phnum = struct.unpack_from("<HH", elf, 42)
+    writers = {0x03, 0x13, 0x17, 0x33, 0x37, 0x67, 0x6F, 0x73}
+    sites = set()
+    for index in range(phnum):
+        ptype, offset, vaddr, _, filesz, _, flags, _ = struct.unpack_from(
+            "<IIIIIIII", elf, phoff + index * phsize)
+        if ptype != 1 or not flags & 1:
+            continue
+        for position in range(offset, offset + filesz - 3, 4):
+            instruction = struct.unpack_from("<I", elf, position)[0]
+            if (instruction & 0x7F) in writers and ((instruction >> 7) & 31) == 2:
+                sites.add(vaddr + position - offset)
+    return sites
+
+
 def rtl_indexed_pixels(data):
     """Recover 320x200 indices from the fixed-palette 640x480 RTL scanout."""
     from verify_frame import parse_ppm
@@ -91,7 +129,13 @@ def main():
     parser.add_argument("--assets", type=Path, default=ROOT / "firmware/build/wad.bin")
     parser.add_argument("--wad", type=Path, default=ROOT / "external/assets/freedoom1.wad")
     parser.add_argument("--output", type=Path, default=ROOT / "build/emulator")
-    parser.add_argument("--frames", type=int, default=3, help="capture 1 to 100 flips")
+    parser.add_argument("--frames", type=int, default=3, help="capture 1 to 8000 flips")
+    parser.add_argument("--expect-timedemo-tics", type=int,
+                        help="stop after the guest reports this exact timedemo completion count")
+    parser.add_argument("--summary-only", action="store_true",
+                        help="retain per-flip metadata without writing raw/PPM frame files")
+    parser.add_argument("--profile-memory", action="store_true",
+                        help="track stack pointer writes and newlib _sbrk heap high-water (slower)")
     parser.add_argument("--reference", type=Path, default=ROOT / "docs/doom-hashes.json")
     parser.add_argument("--compare-rtl", action="store_true",
                         help="require a firmware-matched reference sequence and exact hashes")
@@ -119,10 +163,14 @@ def main():
             raise ValueError("native Unicorn core is not release 2.1.4")
         if args.max_instructions <= 0 or args.timeout <= 0:
             raise ValueError("watchdog limits must be positive")
-        if not 1 <= args.frames <= 100:
-            raise ValueError("--frames must be between 1 and 100")
+        if not 1 <= args.frames <= 8000:
+            raise ValueError("--frames must be between 1 and 8000")
+        if args.expect_timedemo_tics is not None and args.expect_timedemo_tics <= 0:
+            raise ValueError("--expect-timedemo-tics must be positive")
         if args.rtl_prefix and not args.compare_rtl:
             raise ValueError("--rtl-prefix requires --compare-rtl")
+        if args.summary_only and args.rtl_prefix:
+            raise ValueError("--summary-only cannot be combined with --rtl-prefix")
 
         # Native machine-mode smoke test. No CSR or opcode emulation fallback.
         probe = uc.Uc(uc.UC_ARCH_RISCV, uc.UC_MODE_RISCV32)
@@ -148,6 +196,11 @@ def main():
         if struct.unpack_from("<I", elf, 36)[0] & 1:
             raise ValueError("block instruction estimate requires an ELF without RVC")
         gametic_address, binary_sha256 = elf_metadata(elf, image)
+        symbols = elf_symbols(elf)
+        required_symbols = ("__heap_start", "__heap_end", "__stack_bottom", "__stack_top", "_sbrk")
+        missing_symbols = [name for name in required_symbols if name not in symbols]
+        if missing_symbols:
+            raise ValueError(f"memory profiling symbols missing: {', '.join(missing_symbols)}")
         elf_sha256 = hashlib.sha256(elf).hexdigest()
         packed = args.assets.read_bytes()
         wad = args.wad.read_bytes()
@@ -212,7 +265,13 @@ def main():
         cpu.mem_map(FB_BASE, 2 * FB_STRIDE, uc.UC_PROT_READ | uc.UC_PROT_WRITE)
         state = {"instructions": 0, "ticks": 0, "compare": 2**64 - 1,
                  "gpio": 0, "enabled": 0, "page": 0, "index": 0,
-                 "failure": None}
+                 "failure": None, "timedemo_complete": False,
+                  "minimum_sp": symbols["__stack_top"], "stack_bounds_violation": False,
+                  "stack_initialized": False, "stack_write_samples": 0,
+                  "stack_profile_complete": True,
+                 "sbrk_calls": 0, "heap_current": symbols["__heap_start"],
+                 "heap_peak": symbols["__heap_start"]}
+        stack_samples = []
         palette = [0] * 256
         frames = []
         console = bytearray()
@@ -222,7 +281,155 @@ def main():
             state["failure"] = message
             cpu.emu_stop()
 
+        def observe_stack(emu):
+            if not args.profile_memory:
+                return
+            sp = emu.reg_read(rv.UC_RISCV_REG_SP)
+            if symbols["__stack_bottom"] <= sp <= symbols["__stack_top"]:
+                state["stack_initialized"] = True
+                state["minimum_sp"] = min(state["minimum_sp"], sp)
+            elif state["stack_initialized"]:
+                state["minimum_sp"] = min(state["minimum_sp"], sp)
+                state["stack_bounds_violation"] = True
+
+        def observe_sp_value(value):
+            value &= 0xFFFFFFFF
+            if symbols["__stack_bottom"] <= value <= symbols["__stack_top"]:
+                state["stack_initialized"] = True
+                state["minimum_sp"] = min(state["minimum_sp"], value)
+            elif state["stack_initialized"]:
+                state["minimum_sp"] = min(state["minimum_sp"], value)
+                state["stack_bounds_violation"] = True
+
+        gpr_regs = [getattr(rv, f"UC_RISCV_REG_X{i}") for i in range(32)]
+
+        def signed(value):
+            value &= 0xFFFFFFFF
+            return value - 0x100000000 if value & 0x80000000 else value
+
+        def sign_extend(value, bits):
+            sign = 1 << (bits - 1)
+            return (value ^ sign) - sign
+
+        def trunc_div(left, right):
+            quotient = abs(left) // abs(right)
+            return -quotient if (left < 0) != (right < 0) else quotient
+
+        def stack_instruction(emu, address, size, user):
+            state["stack_write_samples"] += 1
+            observe_stack(emu)
+            instruction = struct.unpack("<I", emu.mem_read(address, 4))[0]
+            opcode = instruction & 0x7F
+            rd, rs1 = (instruction >> 7) & 31, (instruction >> 15) & 31
+            left = emu.reg_read(gpr_regs[rs1]) & 0xFFFFFFFF
+            value = None
+            if opcode == 0x13:
+                funct3, funct7 = (instruction >> 12) & 7, instruction >> 25
+                immediate = sign_extend(instruction >> 20, 12)
+                shift = (instruction >> 20) & 31
+                if funct3 == 0:
+                    value = left + immediate
+                elif funct3 == 1 and funct7 == 0:
+                    value = left << shift
+                elif funct3 == 2:
+                    value = int(signed(left) < immediate)
+                elif funct3 == 3:
+                    value = int(left < (immediate & 0xFFFFFFFF))
+                elif funct3 == 4:
+                    value = left ^ (immediate & 0xFFFFFFFF)
+                elif funct3 == 5 and funct7 == 0:
+                    value = left >> shift
+                elif funct3 == 5 and funct7 == 0x20:
+                    value = signed(left) >> shift
+                elif funct3 == 6:
+                    value = left | (immediate & 0xFFFFFFFF)
+                elif funct3 == 7:
+                    value = left & (immediate & 0xFFFFFFFF)
+            elif opcode == 0x17:
+                value = (address + (instruction & 0xFFFFF000)) & 0xFFFFFFFF
+            elif opcode == 0x37:
+                value = instruction & 0xFFFFF000
+            elif opcode in (0x67, 0x6F):
+                value = (address + 4) & 0xFFFFFFFF
+            elif opcode == 0x33:
+                rs2 = (instruction >> 20) & 31
+                left = emu.reg_read(gpr_regs[rs1]) & 0xFFFFFFFF
+                right = emu.reg_read(gpr_regs[rs2]) & 0xFFFFFFFF
+                funct3, funct7 = (instruction >> 12) & 7, instruction >> 25
+                operations = {
+                    (0, 0): lambda: left + right,
+                    (0, 0x20): lambda: left - right,
+                    (1, 0): lambda: left << (right & 31),
+                    (2, 0): lambda: int((left ^ 0x80000000) < (right ^ 0x80000000)),
+                    (3, 0): lambda: int(left < right),
+                    (4, 0): lambda: left ^ right,
+                    (5, 0): lambda: left >> (right & 31),
+                    (5, 0x20): lambda: (left - (1 << 32) if left & 0x80000000 else left) >> (right & 31),
+                    (6, 0): lambda: left | right,
+                    (7, 0): lambda: left & right,
+                    (0, 1): lambda: left * right,
+                    (1, 1): lambda: (signed(left) * signed(right)) >> 32,
+                    (2, 1): lambda: (signed(left) * right) >> 32,
+                    (3, 1): lambda: (left * right) >> 32,
+                    (4, 1): lambda: (-1 if right == 0 else (-0x80000000 if signed(left) == -0x80000000 and signed(right) == -1 else trunc_div(signed(left), signed(right)))),
+                    (5, 1): lambda: 0xFFFFFFFF if right == 0 else left // right,
+                    (6, 1): lambda: signed(left) if right == 0 else (0 if signed(left) == -0x80000000 and signed(right) == -1 else signed(left) - trunc_div(signed(left), signed(right)) * signed(right)),
+                    (7, 1): lambda: left if right == 0 else left % right,
+                }
+                operation = operations.get((funct3, funct7))
+                if operation:
+                    value = operation() & 0xFFFFFFFF
+            elif opcode == 0x03:
+                immediate = sign_extend(instruction >> 20, 12)
+                load_address = (left + immediate) & 0xFFFFFFFF
+                funct3 = (instruction >> 12) & 7
+                load_bytes = {0: 1, 1: 2, 2: 4, 4: 1, 5: 2}.get(funct3)
+                if load_bytes:
+                    loaded = int.from_bytes(emu.mem_read(load_address, load_bytes), "little")
+                    if funct3 == 0:
+                        value = sign_extend(loaded, 8)
+                    elif funct3 == 1:
+                        value = sign_extend(loaded, 16)
+                    elif funct3 == 2:
+                        value = loaded
+                    elif funct3 == 4:
+                        value = loaded
+                    elif funct3 == 5:
+                        value = loaded
+            elif opcode == 0x73:
+                csr = instruction >> 20
+                csr_regs = {0x300: "MSTATUS", 0x301: "MISA", 0x304: "MIE",
+                            0x305: "MTVEC", 0x340: "MSCRATCH", 0x341: "MEPC",
+                            0x342: "MCAUSE", 0x343: "MTVAL", 0x344: "MIP"}
+                csr_reg = csr_regs.get(csr)
+                if csr_reg:
+                    value = emu.reg_read(getattr(rv, f"UC_RISCV_REG_{csr_reg}"))
+            if value is None:
+                state["stack_profile_complete"] = False
+            else:
+                observe_sp_value(value)
+
+        def sbrk_entry(emu, address, size, user):
+            increment = emu.reg_read(rv.UC_RISCV_REG_A0)
+            if increment & 0x80000000:
+                increment -= 0x100000000
+            return_pc = emu.reg_read(rv.UC_RISCV_REG_RA)
+            state["sbrk_calls"] += 1
+            handle = []
+
+            def sbrk_return(returned_cpu, return_address, instruction_size, return_user):
+                old_break = returned_cpu.reg_read(rv.UC_RISCV_REG_A0)
+                if old_break != 0xFFFFFFFF:
+                    new_break = (old_break + increment) & 0xFFFFFFFF
+                    state["heap_current"] = new_break
+                    state["heap_peak"] = max(state["heap_peak"], old_break, new_break)
+                returned_cpu.hook_del(handle[0])
+
+            handle.append(cpu.hook_add(uc.UC_HOOK_CODE, sbrk_return,
+                                       begin=return_pc, end=return_pc))
+
         def block(emu, address, size, user):
+            observe_stack(emu)
             # Blocks are charged on entry, including the not-yet-executed tail.
             # Firmware is RV32 without compressed instructions.
             count = size // 4
@@ -259,6 +466,10 @@ def main():
                     sys.stdout.flush()
                 if b"FATAL TRAP" in console[-32:]:
                     fail("firmware reported FATAL TRAP")
+                if args.expect_timedemo_tics is not None and \
+                        f"timed {args.expect_timedemo_tics} gametics".encode() in console[-96:]:
+                    state["timedemo_complete"] = True
+                    emu.emu_stop()
             elif offset == 12:
                 pass
             elif offset in (0x1000, 0x1004, 0x1008, 0x100C):
@@ -284,12 +495,16 @@ def main():
                 for pixel in pixels:
                     fnv = ((fnv ^ pixel) * 16777619) & 0xFFFFFFFF
                 number = len(frames) + 1
+                observe_stack(emu)
+                stack_samples.append(emu.reg_read(rv.UC_RISCV_REG_SP))
                 name = f"frame_{number}.raw"
-                args.output.joinpath(name).write_bytes(pixels)
-                rgb = b"".join(palette[p].to_bytes(3, "big") for p in pixels)
-                args.output.joinpath(f"frame_{number}.ppm").write_bytes(
-                    b"P6\n320 200\n255\n" + rgb)
-                frames.append({"frame": number, "page": value, "raw": name,
+                if not args.summary_only:
+                    args.output.joinpath(name).write_bytes(pixels)
+                    rgb = b"".join(palette[p].to_bytes(3, "big") for p in pixels)
+                    args.output.joinpath(f"frame_{number}.ppm").write_bytes(
+                        b"P6\n320 200\n255\n" + rgb)
+                frames.append({"frame": number, "page": value,
+                                "raw": None if args.summary_only else name,
                                "fnv1a": f"{fnv:08x}",
                                "expected": expected[number - 1] if expected else None,
                                 "gametic": struct.unpack("<I", emu.mem_read(gametic_address, 4))[0],
@@ -306,6 +521,13 @@ def main():
 
         cpu.mmio_map(0x10000000, 0x5000, read, None, write, None)
         cpu.hook_add(uc.UC_HOOK_BLOCK, block)
+        if args.profile_memory:
+            cpu.hook_add(uc.UC_HOOK_CODE, sbrk_entry,
+                         begin=symbols["_sbrk"], end=symbols["_sbrk"])
+            # Hook only instructions that write x2. Decode their architectural
+            # result before execution so a short-lived frame is not missed.
+            for site in stack_pointer_write_sites(elf):
+                cpu.hook_add(uc.UC_HOOK_CODE, stack_instruction, begin=site, end=site)
         print("WARNING: functional only; timer = block instruction estimate at 50 MHz; "
               "no cycle accuracy, interrupts, UART serialization, or physical scanout.")
         try:
@@ -314,15 +536,21 @@ def main():
             state["failure"] = f"Unicorn execution blocker: {error}"
         elapsed = time.perf_counter() - start
         progressing = len(frames) > 1 and all(b["gametic"] > a["gametic"]
-                                             for a, b in zip(frames, frames[1:]))
+                                              for a, b in zip(frames, frames[1:]))
         nonuniform = bool(frames) and all(f["unique_pixel_values"] > 1 for f in frames)
         if state["failure"] is None:
-            if len(frames) != args.frames:
+            if args.expect_timedemo_tics is not None and not state["timedemo_complete"]:
+                state["failure"] = "guest did not report the exact requested timedemo completion"
+            elif args.expect_timedemo_tics is None and len(frames) != args.frames:
                 state["failure"] = "execution stopped before requested flips (host timeout or end)"
             elif not nonuniform:
                 state["failure"] = "captured a uniform/blank image"
             elif args.frames > 1 and not progressing:
                 state["failure"] = "guest gametic did not advance between every captured flip"
+            elif args.profile_memory and not state["stack_profile_complete"]:
+                state["failure"] = "stack profiler encountered an unsupported x2 write"
+            elif args.profile_memory and state["stack_bounds_violation"]:
+                state["failure"] = "observed stack pointer outside the linker stack bounds"
         functional_success = state["failure"] is None
         if expected:
             reference["status"] = ("matched" if len(frames) == args.frames and
@@ -368,12 +596,33 @@ def main():
                   "failure": failure, "unicorn": uc.__version__, "reference": reference,
                   "rtl_pixel_comparison": pixel_comparison,
                   "requested_frames": args.frames, "gametic_address": f"{gametic_address:08x}",
+                  "timedemo_expected_tics": args.expect_timedemo_tics,
+                  "timedemo_completion_observed": state["timedemo_complete"],
                   "gametic_progressing": progressing, "images_nonuniform": nonuniform,
                   "elf_sha256": elf_sha256, "binary_sha256": binary_sha256,
                   "wad_sha256": digest.hex(),
                   "asset_sha256": hashlib.sha256(packed).hexdigest(), "frames": frames,
-                  "approx_instructions": state["instructions"], "elapsed_seconds": elapsed,
-                  "pc": f"{cpu.reg_read(rv.UC_RISCV_REG_PC):08x}"}
+                   "approx_instructions": state["instructions"], "elapsed_seconds": elapsed,
+                    "stack_pointer_at_flips": stack_samples,
+                    "minimum_sampled_stack_pointer": min(stack_samples) if stack_samples else None,
+                   "memory_profile": ({
+                       "stack_bottom": f"{symbols['__stack_bottom']:08x}",
+                       "stack_top": f"{symbols['__stack_top']:08x}",
+                        "minimum_observed_sp": f"{state['minimum_sp']:08x}",
+                        "stack_bytes_used_estimate": symbols["__stack_top"] - state["minimum_sp"],
+                        "stack_write_samples": state["stack_write_samples"],
+                        "stack_profile_complete": state["stack_profile_complete"],
+                        "stack_bounds_violation": state["stack_bounds_violation"],
+                       "heap_start": f"{symbols['__heap_start']:08x}",
+                       "heap_end": f"{symbols['__heap_end']:08x}",
+                       "heap_current_break": f"{state['heap_current']:08x}",
+                        "heap_peak_break": f"{state['heap_peak']:08x}",
+                        "heap_peak_bytes": state["heap_peak"] - symbols["__heap_start"],
+                        "sbrk_calls": state["sbrk_calls"],
+                        "stack_measurement": "minimum architectural SP sampled at each executed x2-destination instruction, including decoded post-state; block-entry sampling provides an additional check",
+                        "heap_measurement": "maximum successful newlib _sbrk break observed on every return; includes allocator metadata and retained arena"
+                    } if args.profile_memory else None),
+                   "pc": f"{cpu.reg_read(rv.UC_RISCV_REG_PC):08x}"}
         args.output.joinpath("console.txt").write_bytes(console)
         result_path.write_text(json.dumps(result, indent=2) + "\n", encoding="ascii")
         print(f"\n{'PASS' if functional_success else 'FAIL'} functional Doom: {len(frames)} flips, "

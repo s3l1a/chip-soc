@@ -5,7 +5,7 @@ peripheral RTL rather than shadow models.
 
 ## Proof Jobs
 
-Run from `F:\chip\formal` (or the corresponding directory on another platform):
+Run from the repository's `formal/` directory:
 
 ```text
 sby --sequential -f divider.sby prove cover
