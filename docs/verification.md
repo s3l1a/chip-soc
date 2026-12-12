@@ -57,6 +57,212 @@ firmware builds, and exact diagnostic capture checks. It never downloads a WAD,
 fetches Doom, runs Doom, or silently skips a missing dependency. All commands
 below run from the repository root.
 
+## Standalone Cache UVM (local Vivado flow)
+
+`sim/uvm_cache/` verifies the actual, unchanged `rtl/cache/direct_mapped_cache.sv`
+using Vivado's precompiled **UVM 1.2** library. It is separate from the portable
+Icarus/Verilator suite and GitHub workflows. UVM 1.2 APIs are used throughout;
+this is not a claim that the installed vendor library is an IEEE 1800.2 reference
+implementation or that UVM-library standards conformance has been certified.
+
+### Architecture and checking contract
+
+- `cache_cpu_if.sv` and `cache_mem_if.sv`: positive-edge driver/monitor clocking
+  blocks, `#1step` input sampling, `#1ns` driver output skew, and modports.
+  The top instantiates the existing `formal/protocol_monitor.sv` on **both**
+  buses. These are the repository's immediate SystemVerilog assertions, enabled
+  every cycle; no replacement checker or assertion-disable flag is used.
+- `cache_uvm_pkg.sv` includes modular items, CPU/master and memory/slave agents,
+  scoreboard, coverage, environment, sequences, and tests. The CPU sequencer
+  drives one outstanding transaction, holds stalled payloads, scrambles inactive
+  inputs after acceptance, delays response-ready, and waits for `fence_done`.
+  Independent passive monitors publish completed CPU and memory transactions.
+  Driver item launch is synchronized to a clocking event even when a sequence
+  starts between edges. A downstream request analysis port updates scoreboard
+  backing truth at write acceptance, preserving committed bytes across reset
+  even when the CPU response is cancelled.
+- CPU item constraints provide word-aligned addresses, eight requested word
+  offsets, boundary/hot/interior sets and distinct aliasing tags, all legal write
+  masks including zero, idle delays 0–6, and response stalls 0–8. The reactive
+  slave config supports request stalls 0–8 and per-beat delays 0–6. The suite
+  includes zero-delay, fixed single-gap, and randomized multi-gap phases.
+- The memory driver owns sparse backing storage with deterministic initial words.
+  It commits enabled write bytes even if an acknowledgment error is injected,
+  matching the existing unit bench's policy. Directed fault descriptors select
+  write errors or refill beat 0–7 errors, including legal early-error termination;
+  percentages also enable randomized faults. Unconsumed directed faults fail
+  test completion.
+- The scoreboard has its own backing-memory map and a 512-set, eight-word-per-line
+  tag/data/valid model. It uses observed bus transactions rather than DUT state to
+  check data, strobes, aligned refill addresses/lengths, exact downstream request
+  counts, write-through, no allocation/eviction on write miss, and write-hit
+  update. A failed refill invalidates the replacement set and returns zero/error;
+  a failed write invalidates a hit. Follow-up reads check clean re-misses and
+  absence of poisoned lines, including a failed B replacement of a resident A.
+  The initial-value function is shared with the slave; storage updates are
+  independent. It is a cache oracle, not an independent memory-device model.
+- The top checks the initial 512-cycle invalidation window and all cleared valid
+  entries observationally. CPU monitoring measures fence sweeps, and the
+  scoreboard requires 512 clocks and clears expected residency. Completion
+  requires drained interfaces, nonempty traffic, and zero UVM errors/fatals.
+  A 50 ms simulation watchdog fails lack of progress; it never drives the DUT.
+- Coverage subscribes to both passive monitor streams and maintains separate
+  shadow residency. Three covergroups track core operations/masks/outcomes,
+  set/word corners and crosses; stalls/gaps and consecutive write-hit/read-hit,
+  A–B–A and fence/miss hazards; and errors/clean retries. The operation ×
+  hit/miss × backpressure cross represents the four legal outcomes without
+  impossible READ/WRITE combinations. Word-offset × outcome includes all eight
+  critical refill words. Middle refill-error beats share a bin, although directed
+  stimulus injects every beat individually. Coverage percentages describe these
+  bins only; grouped masks/interior sets are not exhaustive per-value coverage.
+
+### Commands and artifacts
+
+```text
+python scripts/run_uvm.py
+python scripts/run_uvm.py --test cache_full_regression_test --seeds 3 --cov
+python scripts/run_uvm.py --neg-test
+python scripts/test_run_uvm.py
+```
+
+Default: all five tests, seeds **1 and 101**. `--seed N` selects one exact seed;
+`--seeds N` selects a deterministic list. Discovery checks PATH,
+`XILINX_VIVADO`/`VIVADO`, common Windows installs and common Linux installs.
+For this host, tools were found at `F:/vivado/Vivado/2021.1/bin`.
+Missing tools fail; the runner never installs them or silently skips simulation.
+
+Every invocation builds into a fresh
+`build/uvm_cache/<timestamp>_<unique-id>/` directory, already excluded by
+`build/` in `.gitignore`. Artifacts include source SHA-256 values, version-probe
+output, command logs, per-test/seed simulator logs, and successful regression
+summaries with log hashes. Successful positive runs also retain `commands.json`
+and `coverage_status.json`. Failed invocations retain diagnostics but do not
+produce a successful regression summary. No prebuilt snapshot is reused.
+
+The essential commands, emitted with absolute source/output paths, are:
+
+```text
+xvlog --sv -L uvm -i <sim/uvm_cache> --work cache_tb <protocol_monitor.sv> <interfaces> <package>
+xvlog --sv -L uvm -L cache_tb <direct_mapped_cache.sv> <top>
+xelab tb_cache_uvm_top -L uvm -L cache_tb -s tb_cache_uvm_snap --timescale 1ns/1ps
+xsim tb_cache_uvm_snap --R --onerror quit --sv_seed 1 --testplusarg UVM_TESTNAME=cache_full_regression_test --log <log>
+xcrg -dir <cov/xsim.covdb> -report_dir <cov_report/functional_text> -report_format text
+```
+
+With `--cov`, simulation also receives a unique functional database name per
+test/seed and `--testplusarg CACHE_TRACE=<trace>`. UVM library selection belongs to
+`xvlog`/`xelab`: this version's `xsim` has **no `-L` option**. Windows batch
+arguments are quoted, and paths use forward slashes through Tcl/C generation.
+The runner sets `XILINX_VIVADO` to the discovered installation root: without it,
+the 2021.1 HTML reporter dereferences missing installation/asset configuration.
+Functional **text and HTML** reports now generate successfully.
+
+For code coverage, `tb_cache_replay.sv` instantiates another copy of the unchanged
+cache RTL. Each passing UVM run records all bus inputs and DUT outputs at every
+positive edge. Replay drives those inputs and requires bit-exact equality of
+every sampled output, including reset/fence timing and inactive payloads. The
+runner checks the replay PASS and exact trace row count before accepting coverage.
+This is a checked coverage adapter, not an independent functional oracle; the
+UVM scoreboard and protocol monitors remain the correctness checks.
+
+```text
+xvlog --sv <sim/uvm_cache/tb_cache_replay.sv>
+xelab tb_cache_replay -s cache_replay --timescale 1ns/1ps -cc_type sbc -cc_dir <cov> -cc_db tb_cache_uvm_snap
+xsim cache_replay --R --onerror quit --testplusarg CACHE_TRACE=<trace> --log <replay-log>
+xcrg -cc_dir code_runs/<test_seed> -cc_db tb_cache_uvm_snap -cc_report cov_report/code/<test_seed>
+```
+
+The 2021.1 flow uses the documented statement/branch/condition (`sbc`) metrics;
+other versions attempt `sbct`, with fallback only for an explicit unsupported
+option diagnostic. Compile failures are not downgraded to functional-only passes.
+The module-only replay avoids mixing UVM infrastructure into reported RTL
+metrics. Testbench units are marked `celldefine`; functional covergroups and all
+protocol assertions remain enabled. Each code database is copied into its own
+test/seed directory immediately after replay, before another run can overwrite it.
+
+**Remaining vendor defect and reporting replacement:** native 2021.1 code
+source-detail rendering still fails with Windows heap-corruption exit codes,
+even for the RTL-only replay. `scripts/cache_coverage_report.py` recovers only
+the complete `files.html` summary written before that failure. It requires a
+closed document/table, exactly one cache RTL row, valid module/instance/statement
+counts and percentages in range. Only recognized native crash codes after the
+code-rendering stage permit recovery; absent/truncated summaries and unrelated
+errors fail the runner. Per-seed `cov_report/code/<test_seed>/index.html` and
+`summary.json` are self-contained replacements displaying statement, branch and
+condition metrics plus the native exit code and `detail_report_complete=false`.
+Do not use the incomplete native source-detail pages as accepted reports. This
+repairs the reporting workflow; it does not claim to repair Xilinx's executable.
+
+`--cov` requires fresh functional databases, reports and a checked replay for
+each positive simulation. Code reports are **per test/seed, not merged**.
+Functional databases are distinct and merged by `xcrg`. Its text renderer repeats
+the first cross's detailed table; use the cross-summary rows and simulation
+covergroup percentages, not those repeated detailed tables, for cross totals.
+
+The runner rejects nonzero simulator exit codes, UVM errors/fatals (including
+nonzero summary counts), HDL errors/fatals, assertion failures, missing PASS,
+missing report summaries, and zero completed transactions. A PASS banner does
+not override an error. `+UVM_SCOREBOARD_NEG_TEST` corrupts one expected read-data
+comparison, producing `SB_DATA_MISMATCH` and `UVM_TEST_FAIL` plus `$fatal`.
+The `--neg-test` mode returns success only when it observes that specific
+intentional mismatch, no PASS, and no unrelated diagnostic. Vivado 2021.1 may
+return zero even after HDL `$fatal`; log classification is therefore mandatory,
+and ordinary positive-run validation rejects that log with runner exit code 1.
+The eight Python self-tests exercise log classification and summary validation;
+they do not constitute a UVM simulation result.
+
+### Local results, 2026-12-12
+
+Windows, Vivado Simulator **2021.1 / build 3247384**, installed UVM 1.2:
+
+| Test | Seeds | Completed CPU transactions per seed | Result |
+| --- | --- | ---: | --- |
+| `cache_smoke_test` | 1, 101 | 112 | PASS |
+| `cache_thrash_backpressure_test` | 1, 101 | 223 | PASS |
+| `cache_error_fence_test` | 1, 101 | 182 | PASS |
+| `cache_full_regression_test` | 1, 101 | 517 | PASS |
+| `cache_reset_test` | 1, 101 | 15 completed, 5 cancelled | PASS |
+
+Final positive/coverage evidence:
+`build/uvm_cache/20261212_130113_847ba522/`. All ten runs had zero scoreboard
+mismatches. Both full-regression seeds reported **100% core, 100% hazards, 100%
+errors**; the merged `cov_report/functional_text/xcrg_report.txt` also reported
+100% for the three defined covergroups. These percentages do not establish
+100% RTL code coverage, all address/value combinations, or formal correctness.
+All ten cycle-checked replays passed. The full-regression RTL code summaries
+reported **98.8889% statements (90 total), 93.4783% branches, and 84.2105%
+conditions** at both seeds. These are recovered complete vendor summary metrics,
+not successful native source-detail reports and not toggle coverage.
+Final negative evidence: `build/uvm_cache/20261212_130530_64bd30a5/`; exactly one
+intentional `SB_DATA_MISMATCH`, failed test completion, and no PASS banner.
+
+`python scripts/verify_all.py lint unit cpu monitors soc` also passed locally:
+10 RTL files/zero lint errors (one existing empty-output warning), software and
+RTL units, nine seeded CPU cases, all eight monitor rejection cases, and the
+Verilator diagnostic with exact pixel comparison. The first attempt stopped for
+a missing native compiler; the passing rerun used the documented OSS CAD Suite
+bin/lib followed by WinLibs GCC 15.2 on PATH and `CC=gcc`. No RTL, existing unit
+test, portable runner, or GitHub workflow was changed for this UVM flow.
+
+`cache_reset_test` cancels traffic in five phases: downstream request stalled,
+three-beat partial refill, write accepted before acknowledgment, CPU response
+held under backpressure, and active fence sweep. All participants receive the
+same reset. The top checks each repeated 512-cycle invalidation sweep; two
+subsequent reads verify a clean miss then hit. The write case additionally checks
+that committed backing bytes survive cancelled response/cache invalidation.
+The test requires all five scenarios to complete, and reports 15 completed CPU
+transactions; the five cancelled operations are not counted as completions.
+
+Limits: the reset scenarios are directed sampled digital checks, not arbitrary
+asynchronous reset timing or physical RAM reset safety. The suite does not drive
+unaligned requests, malformed non-error bursts, simultaneous
+CPU request/fence priority contention, DMA/snooping, bypass address decoding,
+cache-port/CPU/SoC integration, or arbitrary memory partial-write failure modes.
+The CPU request-stall bin is exercised during initial invalidation. The initial
+and fence sweep checks do not prove physical BRAM asynchronous-reset safety.
+Only Vivado 2021.1 on Windows was executed; Linux discovery/launch support has
+not been locally exercised. No new remote CI execution is claimed.
+
 ## Dependencies
 
 CI uses Python 3.12 on Ubuntu 24.04 x86-64 and installs

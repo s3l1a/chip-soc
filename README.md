@@ -58,6 +58,16 @@ linked guide.
 | Yosys XC7 resource assessment | `python scripts/synth_yosys.py --rom-budget` |
 | Scoped formal prove/cover jobs | See [formal instructions](formal/README.md) |
 | Vivado generic OOC assessment | See [synthesis instructions](docs/synthesis.md) |
+| Standalone cache UVM, local Vivado Simulator | `python scripts/run_uvm.py --cov` |
+
+The standalone cache UVM flow passed five tests at two seeds locally on Vivado
+2021.1, including mid-traffic reset, plus its intentional scoreboard-mismatch
+self-check. Functional HTML and per-seed RTL code-summary reports are generated;
+the latter use cycle-checked replay and validated recovery from a vendor
+source-detail rendering failure. Defined functional covergroups reached 100%;
+this is not exhaustive RTL coverage. Architecture,
+vendor reporting limitations, and evidence are in
+[verification](docs/verification.md#standalone-cache-uvm-local-vivado-flow).
 
 Simulation, directed ISA subsets, scoped formal proofs, emulator measurements,
 and OOC synthesis each support different claims; none implies full ISA

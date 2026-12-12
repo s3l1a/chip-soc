@@ -1,5 +1,51 @@
 # Project Status
 
+## Cache UVM Follow-up: 2026-12-12
+
+- Fixed CPU driver launch synchronization after sequence idle time; added five
+  coherent mid-traffic reset/recovery scenarios. Backing truth now updates on
+  observed write acceptance, so cancelled acknowledgments preserve memory state.
+- Five UVM tests × seeds 1/101: **10/10 PASS**. Ten bit-exact cycle replays of the
+  unchanged RTL also passed. Full regression retained 100% of defined functional
+  covergroup bins. Eight portable parser/report-validation self-tests passed.
+- Functional text/HTML reporting works after setting `XILINX_VIVADO`. Native
+  code source-detail rendering still crashes; complete vendor file-summary data
+  is validated and rendered into self-contained per-seed HTML/JSON reports.
+  The native failure is recorded, not represented as a successful detailed report.
+  Full-regression RTL metrics: statement 98.8889%, branch 93.4783%, condition
+  84.2105%, both seeds; checked replay scope, no merged code-coverage claim.
+- Positive/coverage evidence: `build/uvm_cache/20261212_130113_847ba522/`.
+  Fresh negative checker test passed:
+  `build/uvm_cache/20261212_130530_64bd30a5/`.
+- Fresh `python scripts/verify_all.py lint unit cpu monitors soc` passed with
+  the documented local tool environment, including exact diagnostic-frame check.
+  RTL, portable tests/runners and GitHub workflows remain unchanged.
+
+## Standalone Cache UVM: 2026-12-11 (historical initial implementation)
+
+- Added `sim/uvm_cache/` and `scripts/run_uvm.py`, separate from portable CI.
+  Actual cache RTL, existing unit tests, portable runners and workflows are unchanged.
+- Vivado Simulator 2021.1 / build 3247384, installed UVM 1.2: all four tests passed
+  at seeds 1 and 101 (eight runs); zero scoreboard mismatches. Both full-regression
+  seeds reached 100% of the three defined functional covergroups; merged `xcrg`
+  text report agrees. No exhaustive verification or code-coverage closure claim.
+- `-cc_type sbct` elaboration passed after Windows path normalization. Code
+  databases are retained; Vivado 2021.1 HTML reporting crashes locally, so the
+  runner produces functional text reports and claims no code percentage.
+- Negative scoreboard self-check passed: exactly one deliberately corrupted
+  expected read triggered `SB_DATA_MISMATCH` and failed test completion.
+- Five portable runner-log self-tests passed. Fresh
+  `python scripts/verify_all.py lint unit cpu monitors soc` passed with the
+  documented OSS CAD Suite/WinLibs environment after an initial missing-compiler
+  failure; exact diagnostic frame comparison passed. No remote CI run is claimed.
+- Positive evidence: `build/uvm_cache/20261211_215617_df0021f8/`;
+  negative evidence: `build/uvm_cache/20261211_215841_0ffcc1df/`.
+  These ignored local directories contain source hashes and logs.
+
+See [verification](docs/verification.md#standalone-cache-uvm-local-vivado-flow)
+for architecture, commands, coverage definitions and limitations, including no
+UVM mid-traffic reset or IEEE 1800.2 library-conformance certification.
+
 ## Local Revalidation: 2026-12-07 to 2026-12-08
 
 Starting revision: `657c71f4344846fa6cc35fb2793b2e222f7d2dbc`, clean before the
