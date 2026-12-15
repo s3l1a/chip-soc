@@ -143,6 +143,7 @@ def main():
     parser.add_argument("--elf", type=Path, default=ROOT / "firmware/build/doom.elf")
     parser.add_argument("--functional", type=Path, help="optional saved functional result.json; compare indexed raw files")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--firmware-only", action="store_true", help="check firmware identity before running simulations")
     args = parser.parse_args()
     prefixes = args.prefixes or [ROOT / "build/soc/doom_final_a", ROOT / "build/soc/doom_final_b"]
     if len(prefixes) != 2 or prefixes[0].resolve() == prefixes[1].resolve():
@@ -157,11 +158,16 @@ def main():
         if args.self_test:
             parser.exit(0 if self_test(manifest) else 1)
         firmware_hash = hashlib.sha256(args.firmware.read_bytes()).hexdigest()
+        print(f"firmware_sha256={firmware_hash}", flush=True)
         if firmware_hash != manifest["firmware"]["sha256"]:
             raise ValueError("firmware SHA-256 differs from the recorded GCC 15.2 baseline; do not silently rebaseline")
         elf_hash = hashlib.sha256(args.elf.read_bytes()).hexdigest()
+        print(f"elf_sha256={elf_hash}", flush=True)
         if elf_hash != manifest["firmware"]["elf_sha256"]:
             raise ValueError("firmware ELF SHA-256 differs from baseline")
+        if args.firmware_only:
+            print("PASS firmware identity")
+            return
         functional_frames = None
         if args.functional:
             functional = json.loads(args.functional.read_text(encoding="utf-8"))

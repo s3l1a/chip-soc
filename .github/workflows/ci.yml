@@ -156,6 +156,8 @@ jobs:
           python software/fetch_doomgeneric.py
           python scripts/record_check.py --name firmware -- python scripts/build_firmware.py all doom test
           python scripts/record_check.py --name artifacts -- python software/test_artifacts.py
+      - name: Firmware baseline identity
+        run: python scripts/record_check.py --name firmware-identity -- python scripts/check_doom.py --firmware-only
       - name: Verified Freedoom data
         run: |
           archive=freedoom-0.13.0.zip
@@ -182,3 +184,5 @@ jobs:
             build/soc/doom_final_*.log
             build/emulator/
             docs/doom-hashes.json
+            firmware/build/doom.bin
+            firmware/build/doom.elf
