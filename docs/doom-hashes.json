@@ -8,7 +8,16 @@
     "elf_path": "firmware/build/doom.elf",
     "elf_sha256": "bbe22468427025ce6a79f89eec5bf9b94c751a1d84d9bfc0993a7e8543a11e77",
     "toolchain": "xPack GCC 15.2.0-1 (npm package 15.2.0-1.1), binutils 2.45, newlib 4.5.0.20241231",
-    "options": "rv32im_zicsr_zifencei/ilp32, CHIP_TIMEDEMO=1, CHIP_FRAME_LOG=8"
+    "options": "rv32im_zicsr_zifencei/ilp32, CHIP_TIMEDEMO=1, CHIP_FRAME_LOG=8",
+    "host_builds": [
+      {
+        "host": "Linux x64, GitHub Actions /home/runner/work/chip-soc/chip-soc",
+        "sha256": "2e4cd522d430523dd821d3ab776d7b6ee70e08281108d854db16c1491b47a9f0",
+        "elf_sha256": "36c04222f075c747283266768c44ae80e2bdfb5acbd623d080306ff3ef24118e",
+        "provenance": "https://github.com/s3l1a/chip-soc/actions/runs/49567356080",
+        "difference": "Only 12 binary bytes differ from Windows: newlib assertion source paths in dtoa.c, gdtoa-gethex.c and mprec.c. ELF debug paths also differ. Frame hashes and all simulation metrics retain the original baseline."
+      }
+    ]
   },
   "simulator": "Verilator 5.053 devel, Windows x64; see docs/tooling.md",
   "cpu_hz": 50000000,

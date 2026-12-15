@@ -9,6 +9,7 @@ import sys
 import time
 
 from elf_to_mem import elf_image
+from firmware_identity import matches_firmware
 
 ROOT = Path(__file__).resolve().parents[1]
 RAM_BASE, RAM_SIZE = 0x80000000, 16 * 1024 * 1024
@@ -222,12 +223,8 @@ def main():
             firmware = manifest["firmware"]
             if not isinstance(firmware, dict):
                 raise ValueError("invalid manifest firmware metadata")
-            suffix = Path(firmware["path"]).suffix
-            current_digest = {".bin": binary_sha256, ".elf": elf_sha256}.get(suffix)
-            if current_digest is None or firmware["sha256"] != current_digest:
-                reference["reason"] = "manifest firmware digest does not match loaded ELF/image"
-            elif firmware.get("elf_sha256", elf_sha256) != elf_sha256:
-                reference["reason"] = "manifest ELF digest does not match loaded ELF"
+            if not matches_firmware(firmware, binary_sha256, elf_sha256):
+                reference["reason"] = "manifest firmware/ELF digest pair does not match loaded ELF/image"
             elif manifest.get("wad_bytes") != len(wad):
                 reference["reason"] = "manifest WAD size does not match loaded assets"
             elif manifest.get("wad_sha256", digest.hex()) != digest.hex():

@@ -9,6 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from verify_frame import verify
+from firmware_identity import matches_firmware
 
 
 def parse_log(text, prefix, manifest):
@@ -97,6 +98,16 @@ def self_test(manifest):
     text = "\n".join(lines) + "\n"
 
     class LogTests(unittest.TestCase):
+        def test_firmware_host_pairs(self):
+            firmware = {"path": "doom.bin", "sha256": "windows-bin", "elf_sha256": "windows-elf",
+                        "host_builds": [{"sha256": "linux-bin", "elf_sha256": "linux-elf"}]}
+            self.assertTrue(matches_firmware(firmware, "windows-bin", "windows-elf"))
+            self.assertTrue(matches_firmware(firmware, "linux-bin", "linux-elf"))
+            for binary, elf in (("linux-bin", "windows-elf"), ("windows-bin", "linux-elf"),
+                                ("corrupt-bin", "linux-elf"), ("linux-bin", "corrupt-elf")):
+                with self.subTest(binary=binary, elf=elf):
+                    self.assertFalse(matches_firmware(firmware, binary, elf))
+
         def test_interleaved_uart(self):
             parse_log(text.replace("\n", "\r\n\r\n"), prefix, manifest)
 
@@ -159,12 +170,10 @@ def main():
             parser.exit(0 if self_test(manifest) else 1)
         firmware_hash = hashlib.sha256(args.firmware.read_bytes()).hexdigest()
         print(f"firmware_sha256={firmware_hash}", flush=True)
-        if firmware_hash != manifest["firmware"]["sha256"]:
-            raise ValueError("firmware SHA-256 differs from the recorded GCC 15.2 baseline; do not silently rebaseline")
         elf_hash = hashlib.sha256(args.elf.read_bytes()).hexdigest()
         print(f"elf_sha256={elf_hash}", flush=True)
-        if elf_hash != manifest["firmware"]["elf_sha256"]:
-            raise ValueError("firmware ELF SHA-256 differs from baseline")
+        if not matches_firmware(manifest["firmware"], firmware_hash, elf_hash):
+            raise ValueError("firmware/ELF SHA-256 pair differs from the recorded GCC 15.2 host builds; do not silently rebaseline")
         if args.firmware_only:
             print("PASS firmware identity")
             return
